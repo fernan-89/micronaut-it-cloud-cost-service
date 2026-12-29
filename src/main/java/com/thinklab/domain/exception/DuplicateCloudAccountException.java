@@ -1,5 +1,7 @@
 package com.thinklab.domain.exception;
 
+import com.thinklab.kit.domain.BusinessException;
+
 /** Domain Exception: an account name already used in the organisation, or the same provider account registered twice. RFC 7807 mapping: HTTP 409 Conflict. */
 public class DuplicateCloudAccountException extends BusinessException {
 
