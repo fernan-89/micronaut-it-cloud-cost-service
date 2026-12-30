@@ -13,6 +13,7 @@ import com.thinklab.domain.model.CloudAccount.DayCost;
 import com.thinklab.domain.model.CostReport;
 import com.thinklab.infrastructure.adapter.out.persistence.entity.CostReportDocument;
 import com.thinklab.infrastructure.adapter.out.persistence.entity.CostReportDocument.CostReportPersistenceMapper;
+import com.thinklab.kit.data.ServiceDatabase;
 import org.bson.BsonDocument;
 import org.bson.BsonObjectId;
 import org.bson.conversions.Bson;
@@ -60,7 +61,6 @@ class CostReportMongoAdapterTest {
         MongoDatabase database = mock(MongoDatabase.class);
         collection = mock(MongoCollection.class);
         when(client.getDatabase("cap_test")).thenReturn(database);
-        when(client.getDatabase("thinklab_it_cloud_cost_db")).thenReturn(database);
         when(database.getCollection("cost_reports", CostReportDocument.class)).thenReturn(collection);
         when(collection.withCodecRegistry(any())).thenReturn(collection);
     }
@@ -119,12 +119,12 @@ class CostReportMongoAdapterTest {
     }
 
     @Test
-    @DisplayName("create answers the report as created; the lookups are scoped to the organisation; the URI may omit the database and must not be null")
+    @DisplayName("create answers the report as created; the lookups are scoped to the organisation")
     void lookups() {
         CostReport report = report(100, LocalDate.parse("2026-10-09"));
         when(collection.insertOne(any(CostReportDocument.class))).thenReturn(Mono.just(InsertOneResult.acknowledged(new BsonObjectId(new ObjectId()))));
         finds(report);
-        CostReportMongoRepositoryAdapter adapter = new CostReportMongoRepositoryAdapter(client, "mongodb://localhost:27017");
+        CostReportMongoRepositoryAdapter adapter = new CostReportMongoRepositoryAdapter(new ServiceDatabase(client, URI));
 
         StepVerifier.create(adapter.create(report)).assertNext(stored -> assertTrue(stored.created())).verifyComplete();
         StepVerifier.create(adapter.findById(report.getId(), org)).assertNext(found -> assertEquals(report.getId(), found.getId())).verifyComplete();
@@ -134,7 +134,6 @@ class CostReportMongoAdapterTest {
         ArgumentCaptor<Bson> update = ArgumentCaptor.forClass(Bson.class);
         verify(collection).findOneAndUpdate(any(Bson.class), update.capture(), any(FindOneAndUpdateOptions.class));
         assertTrue(update.getValue().toString().contains("$max") && update.getValue().toString().contains("reportedAt"));
-        assertThrows(NullPointerException.class, () -> new CostReportMongoRepositoryAdapter(client, null));
     }
 
     @Test
@@ -143,7 +142,7 @@ class CostReportMongoAdapterTest {
         CostReport report = report(100, LocalDate.parse("2026-10-09"));
         when(collection.insertOne(any(CostReportDocument.class))).thenReturn(Mono.error(writeError(11000))).thenReturn(Mono.error(writeError(1)));
         restates(report);
-        CostReportMongoRepositoryAdapter adapter = new CostReportMongoRepositoryAdapter(client, URI);
+        CostReportMongoRepositoryAdapter adapter = new CostReportMongoRepositoryAdapter(new ServiceDatabase(client, URI));
 
         StepVerifier.create(adapter.create(report)).assertNext(stored -> {
             assertFalse(stored.created());
@@ -157,7 +156,7 @@ class CostReportMongoAdapterTest {
     void list() {
         CostReport report = report(100, LocalDate.parse("2026-10-09"));
         FindPublisher<CostReportDocument> publisher = finds(report);
-        CostReportMongoRepositoryAdapter adapter = new CostReportMongoRepositoryAdapter(client, URI);
+        CostReportMongoRepositoryAdapter adapter = new CostReportMongoRepositoryAdapter(new ServiceDatabase(client, URI));
 
         StepVerifier.create(adapter.findAll(org, null, 5)).expectNextCount(1).verifyComplete();
         StepVerifier.create(adapter.findAll(org, report.getAccountId(), 7)).expectNextCount(1).verifyComplete();
@@ -178,7 +177,7 @@ class CostReportMongoAdapterTest {
         CostReport corrected = CostReport.reconstitute(UUID.randomUUID(), org, account, LocalDate.parse("2026-10-01"), 1_200, "b", Instant.parse("2026-10-03T00:00:00Z"));
         CostReport second = CostReport.reconstitute(UUID.randomUUID(), org, account, LocalDate.parse("2026-10-02"), 900, "b", Instant.parse("2026-10-03T00:00:00Z"));
         finds(first, corrected, second);
-        CostReportMongoRepositoryAdapter adapter = new CostReportMongoRepositoryAdapter(client, URI);
+        CostReportMongoRepositoryAdapter adapter = new CostReportMongoRepositoryAdapter(new ServiceDatabase(client, URI));
 
         StepVerifier.create(adapter.latestOfMonth(org, account, YearMonth.of(2026, 10)))
                 .expectNext(List.of(new DayCost(LocalDate.parse("2026-10-01"), 1_200), new DayCost(LocalDate.parse("2026-10-02"), 900))).verifyComplete();
