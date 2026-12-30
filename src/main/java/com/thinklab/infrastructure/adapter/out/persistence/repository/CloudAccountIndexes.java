@@ -1,0 +1,30 @@
+package com.thinklab.infrastructure.adapter.out.persistence.repository;
+
+import com.mongodb.client.model.IndexModel;
+import com.mongodb.client.model.IndexOptions;
+import com.mongodb.client.model.Indexes;
+import com.thinklab.kit.data.DeclaredIndexes;
+import jakarta.inject.Singleton;
+
+import java.util.List;
+
+/**
+ * The indexes of the collection, which the kit creates at startup (kit ADR-012). The unique ones are what refuse a repeated name, or the
+ * same provider account twice, when two requests arrive together.
+ */
+@Singleton
+public class CloudAccountIndexes implements DeclaredIndexes {
+
+    @Override
+    public String collection() {
+        return CloudAccountMongoRepositoryAdapter.COLLECTION_NAME;
+    }
+
+    @Override
+    public List<IndexModel> indexes() {
+        return List.of(
+                new IndexModel(Indexes.ascending("organisationId", "name"), new IndexOptions().name("organisationId_1_name_1").unique(true)),
+                new IndexModel(Indexes.ascending("organisationId", "provider", "externalId"),
+                        new IndexOptions().name("organisationId_1_provider_1_externalId_1").unique(true)));
+    }
+}

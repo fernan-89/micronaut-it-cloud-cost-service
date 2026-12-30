@@ -17,6 +17,7 @@ import com.thinklab.domain.model.Money.Currency;
 import com.thinklab.domain.model.CloudAccount.AccountStatus;
 import com.thinklab.infrastructure.adapter.out.persistence.entity.CloudAccountDocument;
 import com.thinklab.infrastructure.adapter.out.persistence.entity.CloudAccountDocument.CloudAccountPersistenceMapper;
+import com.thinklab.kit.data.ServiceDatabase;
 import org.bson.BsonDocument;
 import org.bson.BsonObjectId;
 import org.bson.conversions.Bson;
@@ -62,7 +63,6 @@ class CloudAccountMongoAdapterTest {
         MongoDatabase database = mock(MongoDatabase.class);
         collection = mock(MongoCollection.class);
         when(client.getDatabase("cap_test")).thenReturn(database);
-        when(client.getDatabase("thinklab_it_cloud_cost_db")).thenReturn(database);
         when(database.getCollection("cloud_accounts", CloudAccountDocument.class)).thenReturn(collection);
         when(collection.withCodecRegistry(any())).thenReturn(collection);
     }
@@ -143,7 +143,7 @@ class CloudAccountMongoAdapterTest {
         CloudAccount account = account();
         when(collection.insertOne(any(CloudAccountDocument.class))).thenReturn(Mono.just(InsertOneResult.acknowledged(new BsonObjectId(new ObjectId()))));
         finds(account);
-        CloudAccountMongoRepositoryAdapter adapter = new CloudAccountMongoRepositoryAdapter(client, URI);
+        CloudAccountMongoRepositoryAdapter adapter = new CloudAccountMongoRepositoryAdapter(new ServiceDatabase(client, URI));
 
         StepVerifier.create(adapter.create(account)).expectNext(account).verifyComplete();
         StepVerifier.create(adapter.findById(account.getId(), org)).assertNext(found -> assertEquals(account.getId(), found.getId())).verifyComplete();
@@ -155,18 +155,17 @@ class CloudAccountMongoAdapterTest {
     }
 
     @Test
-    @DisplayName("a duplicate name is a 409 of the domain, on create or on a rename; any other write error passes through; the URI may omit the database")
+    @DisplayName("a duplicate name is a 409 of the domain, on create or on a rename; any other write error passes through")
     void duplicates() {
         CloudAccount account = account();
         when(collection.insertOne(any(CloudAccountDocument.class))).thenReturn(Mono.error(writeError(11000))).thenReturn(Mono.error(writeError(1)));
         when(collection.updateOne(any(Bson.class), any(Bson.class))).thenReturn(Mono.error(writeError(11000))).thenReturn(Mono.error(writeError(2)));
-        CloudAccountMongoRepositoryAdapter adapter = new CloudAccountMongoRepositoryAdapter(client, "mongodb://localhost:27017");
+        CloudAccountMongoRepositoryAdapter adapter = new CloudAccountMongoRepositoryAdapter(new ServiceDatabase(client, URI));
 
         StepVerifier.create(adapter.create(account)).expectError(DuplicateCloudAccountException.class).verify();
         StepVerifier.create(adapter.create(account)).expectError(MongoWriteException.class).verify();
         StepVerifier.create(adapter.save(account, AccountStatus.ACTIVE, account.getAuditTrail().get(1))).expectError(DuplicateCloudAccountException.class).verify();
         StepVerifier.create(adapter.save(account, AccountStatus.ACTIVE, account.getAuditTrail().get(1))).expectError(MongoWriteException.class).verify();
-        assertThrows(NullPointerException.class, () -> new CloudAccountMongoRepositoryAdapter(client, null));
     }
 
     @Test
@@ -176,7 +175,7 @@ class CloudAccountMongoAdapterTest {
         when(collection.updateOne(any(Bson.class), any(Bson.class)))
                 .thenReturn(Mono.just(UpdateResult.acknowledged(1, 1L, null)))
                 .thenReturn(Mono.just(UpdateResult.acknowledged(0, 0L, null)));
-        CloudAccountMongoRepositoryAdapter adapter = new CloudAccountMongoRepositoryAdapter(client, URI);
+        CloudAccountMongoRepositoryAdapter adapter = new CloudAccountMongoRepositoryAdapter(new ServiceDatabase(client, URI));
 
         StepVerifier.create(adapter.save(account, AccountStatus.ACTIVE, account.getAuditTrail().get(1))).verifyComplete();
         StepVerifier.create(adapter.save(account, AccountStatus.ACTIVE, account.getAuditTrail().get(1))).expectError(InvalidCloudAccountStatusException.class).verify();
@@ -193,7 +192,7 @@ class CloudAccountMongoAdapterTest {
     void saveWritesTheDefinition() {
         CloudAccount account = account();
         when(collection.updateOne(any(Bson.class), any(Bson.class))).thenReturn(Mono.just(UpdateResult.acknowledged(1, 1L, null)));
-        CloudAccountMongoRepositoryAdapter adapter = new CloudAccountMongoRepositoryAdapter(client, URI);
+        CloudAccountMongoRepositoryAdapter adapter = new CloudAccountMongoRepositoryAdapter(new ServiceDatabase(client, URI));
 
         StepVerifier.create(adapter.save(account, AccountStatus.ACTIVE, account.getAuditTrail().get(1))).verifyComplete();
 
@@ -210,7 +209,7 @@ class CloudAccountMongoAdapterTest {
     @DisplayName("a report moves the last report forward only when it is newer than the one kept (or none is kept)")
     void recordReport() {
         when(collection.updateOne(any(Bson.class), any(Bson.class))).thenReturn(Mono.just(UpdateResult.acknowledged(1, 1L, null)));
-        CloudAccountMongoRepositoryAdapter adapter = new CloudAccountMongoRepositoryAdapter(client, URI);
+        CloudAccountMongoRepositoryAdapter adapter = new CloudAccountMongoRepositoryAdapter(new ServiceDatabase(client, URI));
 
         StepVerifier.create(adapter.recordReport(UUID.randomUUID(), org, Instant.parse("2026-10-10T10:00:00Z"))).verifyComplete();
 

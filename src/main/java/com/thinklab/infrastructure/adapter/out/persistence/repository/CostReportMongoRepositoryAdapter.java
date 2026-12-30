@@ -1,25 +1,19 @@
 package com.thinklab.infrastructure.adapter.out.persistence.repository;
 
-import com.mongodb.ConnectionString;
-import com.mongodb.MongoClientSettings;
-import com.mongodb.MongoWriteException;
 import com.mongodb.client.model.Filters;
 import com.mongodb.client.model.FindOneAndUpdateOptions;
 import com.mongodb.client.model.ReturnDocument;
 import com.mongodb.client.model.Updates;
 import com.mongodb.client.model.Sorts;
-import com.mongodb.reactivestreams.client.MongoClient;
 import com.mongodb.reactivestreams.client.MongoCollection;
 import com.thinklab.domain.model.CloudAccount.DayCost;
 import com.thinklab.domain.model.CostReport;
 import com.thinklab.domain.repository.CostReportRepository;
 import com.thinklab.infrastructure.adapter.out.persistence.entity.CostReportDocument;
 import com.thinklab.infrastructure.adapter.out.persistence.entity.CostReportDocument.CostReportPersistenceMapper;
-import io.micronaut.context.annotation.Property;
+import com.thinklab.kit.data.MongoFailures;
+import com.thinklab.kit.data.ServiceDatabase;
 import jakarta.inject.Singleton;
-import org.bson.codecs.configuration.CodecRegistries;
-import org.bson.codecs.configuration.CodecRegistry;
-import org.bson.codecs.pojo.PojoCodecProvider;
 import org.bson.conversions.Bson;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -31,9 +25,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Collections;
 import java.util.List;
-import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -51,32 +43,22 @@ public class CostReportMongoRepositoryAdapter implements CostReportRepository {
     private static final String FIELD_DAY = "day";
     private static final String FIELD_REPORTED_AT = "reportedAt";
 
-    private static final CodecRegistry POJO_CODEC_REGISTRY = CodecRegistries.fromRegistries(
-            MongoClientSettings.getDefaultCodecRegistry(),
-            CodecRegistries.fromProviders(PojoCodecProvider.builder().automatic(true).build())
-    );
+    private final ServiceDatabase database;
 
-    private final MongoClient mongoClient;
-    private final String database;
-
-    public CostReportMongoRepositoryAdapter(MongoClient mongoClient, @Property(name = "mongodb.uri") String mongoUri) {
-        this.mongoClient = mongoClient;
-        String configured = new ConnectionString(Objects.requireNonNull(mongoUri, "mongodb.uri cannot be null.")).getDatabase();
-        this.database = configured != null ? configured : CloudAccountMongoRepositoryAdapter.DEFAULT_DATABASE;
+    public CostReportMongoRepositoryAdapter(ServiceDatabase database) {
+        this.database = database;
     }
 
     private MongoCollection<CostReportDocument> getCollection() {
-        return mongoClient.getDatabase(database).getCollection(COLLECTION_NAME, CostReportDocument.class).withCodecRegistry(POJO_CODEC_REGISTRY);
+        return database.collection(COLLECTION_NAME, CostReportDocument.class);
     }
 
     @Override
     public Mono<Stored> create(CostReport report) {
         return Mono.from(getCollection().insertOne(CostReportPersistenceMapper.toDocument(report)))
                 .map(result -> new Stored(report, true))
-                .onErrorResume(MongoWriteException.class, error -> error.getError().getCode() == CloudAccountMongoRepositoryAdapter.DUPLICATE_KEY
-                        ? restate(report.getOrganisationId(), report.getAccountId(), report.getDay(), report.getAmountMinor(), report.getReportedAt())
-                                .map(existing -> new Stored(existing, false))
-                        : Mono.error(error));
+                .onErrorResume(MongoFailures::isDuplicateKey, error -> restate(report.getOrganisationId(), report.getAccountId(), report.getDay(), report.getAmountMinor(), report.getReportedAt())
+                                .map(existing -> new Stored(existing, false)));
     }
 
     @Override
